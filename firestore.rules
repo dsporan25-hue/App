@@ -1,0 +1,854 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Helpers (Phase 3)
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidPinHash(h) {
+      return h is string && h.size() >= 32 && h.size() <= 128 && h.matches('^[a-f0-9]+$');
+    }
+
+    function isValidDateStr(d) {
+      return d is string && d.size() == 10 && d.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidTxId(txId) {
+      return txId is string && txId.size() >= 4 && txId.size() <= 12 && txId.matches('^[1-9][0-9]{3,11}$');
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 'ismartporan@gmail.com';
+    }
+
+    // Group Membership & Role Helpers
+    function memberPath(groupId, uid) {
+      return /databases/$(database)/documents/groups/$(groupId)/members/$(uid);
+    }
+
+    function isActiveMember(groupId) {
+      return isVerified()
+        && exists(memberPath(groupId, request.auth.uid))
+        && get(memberPath(groupId, request.auth.uid)).data.status == 'active';
+    }
+
+    function memberData(groupId) {
+      return get(memberPath(groupId, request.auth.uid)).data;
+    }
+
+    function groupData(groupId) {
+      return get(/databases/$(database)/documents/groups/$(groupId)).data;
+    }
+
+    function isGroupAdmin(groupId) {
+      return isActiveMember(groupId) && memberData(groupId).role == 'admin';
+    }
+
+    function hasGroupPermission(groupId, permKey) {
+      return isActiveMember(groupId) && (
+        memberData(groupId).role == 'admin' ||
+        memberData(groupId).permissions[permKey] == true
+      );
+    }
+
+    // 3. Entity Validation Blueprints (Anti-Update-Gap)
+    function isValidUserPublic(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.uid == userId
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivate(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'phoneNumber', 'updatedAt'])
+        && data.uid == userId
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 150
+        && (!('phoneNumber' in data) || (data.phoneNumber is string && data.phoneNumber.size() <= 30))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserMembership(data, groupId) {
+      return data.keys().hasAll(['groupId', 'groupName', 'role', 'status', 'joinedAt'])
+        && data.keys().hasOnly(['groupId', 'groupName', 'role', 'status', 'joinedAt'])
+        && data.groupId == groupId
+        && data.groupName is string && data.groupName.size() >= 1 && data.groupName.size() <= 100
+        && data.role in ['admin', 'member']
+        && data.status in ['active', 'pending', 'removed']
+        && data.joinedAt is timestamp;
+    }
+
+    function isValidGroup(data, groupId) {
+      return data.keys().hasAll([
+          'id', 'name', 'milkPrice', 'defaultUnit', 'requireJoinApproval',
+          'allowMemberPriceOverride', 'adminId', 'memberCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'description', 'milkPrice', 'defaultUnit', 'requireJoinApproval',
+          'allowMemberPriceOverride', 'adminId', 'memberCount', 'createdAt', 'updatedAt'
+        ])
+        && data.id == groupId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && (!('description' in data) || (data.description is string && data.description.size() <= 400))
+        && (data.milkPrice is int || data.milkPrice is float) && data.milkPrice > 0 && data.milkPrice <= 10000
+        && data.defaultUnit in ['Liter', 'Kilogram']
+        && data.requireJoinApproval is bool
+        && data.allowMemberPriceOverride is bool
+        && isValidId(data.adminId)
+        && data.memberCount is int && data.memberCount >= 1 && data.memberCount <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPermissionsMap(perms) {
+      return perms is map
+        && perms.keys().hasAll([
+          'canAddMilk', 'canRecordPayment', 'canManageCustomers',
+          'canViewLedgers', 'canEditDates', 'canOverridePrice',
+          'canViewReports', 'canCancelTransactions'
+        ])
+        && perms.keys().hasOnly([
+          'canAddMilk', 'canRecordPayment', 'canManageCustomers',
+          'canViewLedgers', 'canEditDates', 'canOverridePrice',
+          'canViewReports', 'canCancelTransactions'
+        ])
+        && perms.canAddMilk is bool
+        && perms.canRecordPayment is bool
+        && perms.canManageCustomers is bool
+        && perms.canViewLedgers is bool
+        && perms.canEditDates is bool
+        && perms.canOverridePrice is bool
+        && perms.canViewReports is bool
+        && perms.canCancelTransactions is bool;
+    }
+
+    function isValidMember(data, groupId, memberId) {
+      return data.keys().hasAll([
+          'userId', 'groupId', 'displayName', 'role', 'memberOrder',
+          'minDigits', 'maxDigits', 'txCount', 'status', 'permissions',
+          'joinedAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'groupId', 'displayName', 'role', 'memberOrder',
+          'minDigits', 'maxDigits', 'txCount', 'status', 'pinHash',
+          'permissions', 'joinedAt', 'updatedAt'
+        ])
+        && data.userId == memberId
+        && data.groupId == groupId
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.role in ['admin', 'member']
+        && data.memberOrder is int && data.memberOrder >= 0 && data.memberOrder <= 500
+        && data.minDigits is int && data.minDigits >= 4 && data.minDigits <= 12
+        && data.maxDigits is int && data.maxDigits >= data.minDigits && data.maxDigits <= 12
+        && data.txCount is int && data.txCount >= 0
+        && data.status in ['active', 'pending', 'removed']
+        && (!('pinHash' in data) || isValidPinHash(data.pinHash))
+        && isValidPermissionsMap(data.permissions)
+        && data.joinedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPinEntry(data, pinHash) {
+      return data.keys().hasAll([
+          'pinHash', 'groupId', 'groupName', 'active', 'requireApproval',
+          'maxUses', 'usedCount', 'nextMemberOrder', 'expiresAt', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'pinHash', 'groupId', 'groupName', 'active', 'requireApproval',
+          'maxUses', 'usedCount', 'nextMemberOrder', 'expiresAt', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.pinHash == pinHash
+        && isValidId(data.groupId)
+        && data.groupName is string && data.groupName.size() >= 1 && data.groupName.size() <= 100
+        && data.active is bool
+        && data.requireApproval is bool
+        && data.maxUses is int && data.maxUses >= 1 && data.maxUses <= 1000
+        && data.usedCount is int && data.usedCount >= 0 && data.usedCount <= data.maxUses
+        && data.nextMemberOrder is int && data.nextMemberOrder >= 1 && data.nextMemberOrder <= 500
+        && data.expiresAt is timestamp
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminPinMeta(data, groupId, pinHash) {
+      return data.keys().hasAll([
+          'pinHash', 'pinCode', 'groupId', 'active', 'requireApproval',
+          'maxUses', 'usedCount', 'expiresAt', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'pinHash', 'pinCode', 'groupId', 'active', 'requireApproval',
+          'maxUses', 'usedCount', 'expiresAt', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.pinHash == pinHash
+        && data.pinCode is string && data.pinCode.size() >= 4 && data.pinCode.size() <= 20
+        && data.groupId == groupId
+        && data.active is bool
+        && data.requireApproval is bool
+        && data.maxUses is int && data.maxUses >= 1 && data.maxUses <= 1000
+        && data.usedCount is int && data.usedCount >= 0 && data.usedCount <= data.maxUses
+        && data.expiresAt is timestamp
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomer(data, groupId, customerId) {
+      return data.keys().hasAll(['id', 'groupId', 'name', 'status', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'groupId', 'name', 'phone', 'address', 'notes', 'status', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.id == customerId
+        && data.groupId == groupId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 30))
+        && (!('address' in data) || (data.address is string && data.address.size() <= 240))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 400))
+        && data.status in ['active', 'inactive']
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMilkTx(data, groupId, txDocId) {
+      return data.keys().hasAll([
+          'id', 'transactionId', 'groupId', 'creatorId', 'creatorName',
+          'customerId', 'customerName', 'txType', 'quantity', 'unit', 'unitPrice',
+          'amount', 'transactionDate', 'status', 'idempotencyKey',
+          'localCreatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'transactionId', 'groupId', 'creatorId', 'creatorName',
+          'customerId', 'customerName', 'txType', 'quantity', 'unit', 'unitPrice',
+          'amount', 'transactionDate', 'notes', 'status', 'idempotencyKey',
+          'localCreatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.id == txDocId
+        && isValidTxId(data.transactionId)
+        && data.groupId == groupId
+        && isValidId(data.creatorId)
+        && data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 100
+        && isValidId(data.customerId)
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120
+        && data.txType == 'milk_sale'
+        && (data.quantity is int || data.quantity is float) && data.quantity > 0 && data.quantity <= 100000
+        && data.unit in ['Liter', 'Kilogram']
+        && (data.unitPrice is int || data.unitPrice is float) && data.unitPrice > 0 && data.unitPrice <= 10000
+        && (data.amount is int || data.amount is float) && data.amount > 0 && data.amount <= 100000000
+        && data.amount >= (data.quantity * data.unitPrice) - 0.05
+        && data.amount <= (data.quantity * data.unitPrice) + 0.05
+        && isValidDateStr(data.transactionDate)
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 400))
+        && data.status in ['valid', 'cancelled']
+        && isValidId(data.idempotencyKey)
+        && data.localCreatedAt is string && data.localCreatedAt.size() >= 1 && data.localCreatedAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentTx(data, groupId, txDocId) {
+      return data.keys().hasAll([
+          'id', 'transactionId', 'groupId', 'creatorId', 'creatorName',
+          'customerId', 'customerName', 'txType', 'paymentMethod', 'amount',
+          'transactionDate', 'status', 'idempotencyKey', 'localCreatedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'transactionId', 'groupId', 'creatorId', 'creatorName',
+          'customerId', 'customerName', 'txType', 'paymentMethod', 'amount',
+          'transactionDate', 'notes', 'status', 'idempotencyKey', 'localCreatedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id == txDocId
+        && isValidTxId(data.transactionId)
+        && data.groupId == groupId
+        && isValidId(data.creatorId)
+        && data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 100
+        && isValidId(data.customerId)
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120
+        && data.txType == 'payment'
+        && data.paymentMethod in ['Cash', 'Bank', 'Mobile Banking', 'Other']
+        && (data.amount is int || data.amount is float) && data.amount > 0 && data.amount <= 100000000
+        && isValidDateStr(data.transactionDate)
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 400))
+        && data.status in ['valid', 'cancelled']
+        && isValidId(data.idempotencyKey)
+        && data.localCreatedAt is string && data.localCreatedAt.size() >= 1 && data.localCreatedAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdjustmentTx(data, groupId, txDocId) {
+      return data.keys().hasAll([
+          'id', 'transactionId', 'groupId', 'creatorId', 'creatorName',
+          'customerId', 'customerName', 'txType', 'direction', 'amount',
+          'transactionDate', 'status', 'idempotencyKey', 'localCreatedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'transactionId', 'groupId', 'creatorId', 'creatorName',
+          'customerId', 'customerName', 'txType', 'direction', 'amount',
+          'transactionDate', 'notes', 'status', 'idempotencyKey', 'localCreatedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id == txDocId
+        && isValidTxId(data.transactionId)
+        && data.groupId == groupId
+        && isValidId(data.creatorId)
+        && data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 100
+        && isValidId(data.customerId)
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120
+        && data.txType == 'adjustment'
+        && data.direction in ['debit', 'credit']
+        && (data.amount is int || data.amount is float) && data.amount > 0 && data.amount <= 100000000
+        && isValidDateStr(data.transactionDate)
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 400))
+        && data.status in ['valid', 'cancelled']
+        && isValidId(data.idempotencyKey)
+        && data.localCreatedAt is string && data.localCreatedAt.size() >= 1 && data.localCreatedAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRegistry(data, groupId, txId) {
+      return data.keys().hasAll([
+          'transactionId', 'groupId', 'docId', 'txType', 'creatorId', 'digitLength', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'transactionId', 'groupId', 'docId', 'txType', 'creatorId', 'digitLength', 'createdAt'
+        ])
+        && data.transactionId == txId
+        && isValidTxId(data.transactionId)
+        && data.groupId == groupId
+        && isValidId(data.docId)
+        && data.txType in ['milk_sale', 'payment', 'adjustment']
+        && data.creatorId == request.auth.uid
+        && data.digitLength is int
+        && data.digitLength == txId.size()
+        && data.createdAt == request.time;
+    }
+
+    function isValidPriceHistory(data, groupId, entryId) {
+      return data.keys().hasAll(['id', 'groupId', 'oldPrice', 'newPrice', 'unit', 'changedBy', 'changedByName', 'createdAt'])
+        && data.keys().hasOnly(['id', 'groupId', 'oldPrice', 'newPrice', 'unit', 'note', 'changedBy', 'changedByName', 'createdAt'])
+        && data.id == entryId
+        && data.groupId == groupId
+        && (data.oldPrice is int || data.oldPrice is float) && data.oldPrice >= 0
+        && (data.newPrice is int || data.newPrice is float) && data.newPrice > 0 && data.newPrice <= 10000
+        && data.unit in ['Liter', 'Kilogram']
+        && (!('note' in data) || (data.note is string && data.note.size() <= 240))
+        && data.changedBy == request.auth.uid
+        && data.changedByName is string && data.changedByName.size() >= 1 && data.changedByName.size() <= 100
+        && data.createdAt == request.time;
+    }
+
+    function isValidHoliday(data, groupId, holidayId) {
+      return data.keys().hasAll(['id', 'groupId', 'date', 'title', 'category', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'groupId', 'date', 'title', 'category', 'notes', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.id == holidayId
+        && data.groupId == groupId
+        && isValidDateStr(data.date)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.category in ['government', 'custom']
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 240))
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data, groupId, logId) {
+      return data.keys().hasAll(['id', 'groupId', 'actorId', 'actorName', 'action', 'targetType', 'targetId', 'summary', 'createdAt'])
+        && data.keys().hasOnly(['id', 'groupId', 'actorId', 'actorName', 'action', 'targetType', 'targetId', 'summary', 'createdAt'])
+        && data.id == logId
+        && data.groupId == groupId
+        && data.actorId == request.auth.uid
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 80
+        && data.targetType is string && data.targetType.size() >= 1 && data.targetType.size() <= 60
+        && isValidId(data.targetId)
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 400
+        && data.createdAt == request.time;
+    }
+
+    function isValidIdempotency(data, groupId, key) {
+      return data.keys().hasAll(['key', 'groupId', 'docId', 'transactionId', 'creatorId', 'createdAt'])
+        && data.keys().hasOnly(['key', 'groupId', 'docId', 'transactionId', 'creatorId', 'createdAt'])
+        && data.key == key
+        && data.groupId == groupId
+        && isValidId(data.docId)
+        && isValidTxId(data.transactionId)
+        && data.creatorId == request.auth.uid
+        && data.createdAt == request.time;
+    }
+
+    // 4. Users Collection (PII Isolated)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isVerified();
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserPublic(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserPublic(incoming(), userId)
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt']);
+      allow delete: if false;
+
+      match /private/info {
+        allow get: if isValidId(userId) && (isOwner(userId) || isBootstrappedAdmin());
+        allow list: if false;
+        allow create: if isValidId(userId)
+          && isOwner(userId)
+          && isValidUserPrivate(incoming(), userId)
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isOwner(userId)
+          && isValidUserPrivate(incoming(), userId)
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phoneNumber', 'updatedAt']);
+        allow delete: if false;
+      }
+    }
+
+    // 5. User Group Memberships Directory
+    match /userGroups/{userId}/memberships/{groupId} {
+      allow get: if isValidId(userId) && isValidId(groupId) && (isOwner(userId) || isGroupAdmin(groupId));
+      allow list: if isValidId(userId) && isOwner(userId) && resource.data.status != null;
+      allow create: if isValidId(userId)
+        && isValidId(groupId)
+        && isValidUserMembership(incoming(), groupId)
+        && incoming().joinedAt == request.time
+        && (
+          (isOwner(userId) && existsAfter(/databases/$(database)/documents/groups/$(groupId)/members/$(userId))) ||
+          isGroupAdmin(groupId)
+        );
+      allow update: if isValidId(userId)
+        && isValidId(groupId)
+        && isValidUserMembership(incoming(), groupId)
+        && incoming().joinedAt == existing().joinedAt
+        && isGroupAdmin(groupId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['groupName', 'role', 'status']);
+      allow delete: if isValidId(userId) && isValidId(groupId) && (isOwner(userId) || isGroupAdmin(groupId));
+    }
+
+    // 6. PIN Directory (Hashed PIN lookup; list strictly forbidden)
+    match /pinDirectory/{pinHash} {
+      allow get: if isValidPinHash(pinHash) && isVerified();
+      allow list: if false;
+      allow create: if isValidPinHash(pinHash)
+        && isVerified()
+        && isValidPinEntry(incoming(), pinHash)
+        && incoming().createdBy == request.auth.uid
+        && incoming().usedCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isGroupAdmin(incoming().groupId);
+      allow update: if isValidPinHash(pinHash)
+        && isVerified()
+        && isValidPinEntry(incoming(), pinHash)
+        && incoming().createdAt == existing().createdAt
+        && incoming().pinHash == existing().pinHash
+        && incoming().groupId == existing().groupId
+        && incoming().createdBy == existing().createdBy
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isGroupAdmin(existing().groupId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['active', 'requireApproval', 'maxUses', 'nextMemberOrder', 'expiresAt', 'groupName', 'updatedAt'])
+          ) ||
+          (
+            existing().active == true
+            && request.time < existing().expiresAt
+            && existing().usedCount < existing().maxUses
+            && incoming().usedCount == existing().usedCount + 1
+            && incoming().nextMemberOrder == existing().nextMemberOrder + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly(['usedCount', 'nextMemberOrder', 'updatedAt'])
+            && !exists(/databases/$(database)/documents/groups/$(existing().groupId)/members/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/groups/$(existing().groupId)/members/$(request.auth.uid))
+          )
+        );
+      allow delete: if isValidPinHash(pinHash) && isGroupAdmin(existing().groupId);
+    }
+
+    // 7. Groups & Group Subcollections
+    match /groups/{groupId} {
+      allow get: if isValidId(groupId) && isActiveMember(groupId);
+      allow list: if false;
+      allow create: if isValidId(groupId)
+        && isVerified()
+        && isValidGroup(incoming(), groupId)
+        && incoming().adminId == request.auth.uid
+        && incoming().memberCount == 1
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid));
+      allow update: if isValidId(groupId)
+        && isVerified()
+        && isValidGroup(incoming(), groupId)
+        && incoming().id == existing().id
+        && incoming().adminId == existing().adminId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isGroupAdmin(groupId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'description', 'milkPrice', 'defaultUnit',
+              'requireJoinApproval', 'allowMemberPriceOverride', 'memberCount', 'updatedAt'
+            ])
+          ) ||
+          (
+            !exists(memberPath(groupId, request.auth.uid))
+            && existsAfter(memberPath(groupId, request.auth.uid))
+            && incoming().memberCount == existing().memberCount + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberCount', 'updatedAt'])
+          )
+        );
+      allow delete: if false;
+
+      // 7a. Members
+      match /members/{memberId} {
+        allow get: if isValidId(groupId) && isValidId(memberId) && (isActiveMember(groupId) || isOwner(memberId));
+        allow list: if isValidId(groupId) && isActiveMember(groupId) && resource.data.groupId == groupId;
+        allow create: if isValidId(groupId)
+          && isValidId(memberId)
+          && isVerified()
+          && isValidMember(incoming(), groupId, memberId)
+          && incoming().txCount == 0
+          && incoming().joinedAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            // Case 1: Group creator bootstrapping admin membership atomically with group creation
+            (
+              isOwner(memberId)
+              && incoming().role == 'admin'
+              && incoming().memberOrder == 0
+              && incoming().minDigits == 4
+              && incoming().maxDigits == 5
+              && incoming().status == 'active'
+              && existsAfter(/databases/$(database)/documents/groups/$(groupId))
+              && getAfter(/databases/$(database)/documents/groups/$(groupId)).data.adminId == request.auth.uid
+            ) ||
+            // Case 2: Joining via a valid, active, non-expired PIN
+            (
+              isOwner(memberId)
+              && incoming().role == 'member'
+              && ('pinHash' in incoming())
+              && exists(/databases/$(database)/documents/pinDirectory/$(incoming().pinHash))
+              && get(/databases/$(database)/documents/pinDirectory/$(incoming().pinHash)).data.groupId == groupId
+              && get(/databases/$(database)/documents/pinDirectory/$(incoming().pinHash)).data.active == true
+              && request.time < get(/databases/$(database)/documents/pinDirectory/$(incoming().pinHash)).data.expiresAt
+              && get(/databases/$(database)/documents/pinDirectory/$(incoming().pinHash)).data.usedCount < get(/databases/$(database)/documents/pinDirectory/$(incoming().pinHash)).data.maxUses
+              && getAfter(/databases/$(database)/documents/pinDirectory/$(incoming().pinHash)).data.usedCount == get(/databases/$(database)/documents/pinDirectory/$(incoming().pinHash)).data.usedCount + 1
+              && getAfter(/databases/$(database)/documents/pinDirectory/$(incoming().pinHash)).data.nextMemberOrder == get(/databases/$(database)/documents/pinDirectory/$(incoming().pinHash)).data.nextMemberOrder + 1
+              && incoming().memberOrder == get(/databases/$(database)/documents/pinDirectory/$(incoming().pinHash)).data.nextMemberOrder
+              && incoming().minDigits == (4 + incoming().memberOrder > 11 ? 11 : 4 + incoming().memberOrder)
+              && incoming().maxDigits == (incoming().minDigits + 1 > 12 ? 12 : incoming().minDigits + 1)
+              && incoming().status == (get(/databases/$(database)/documents/pinDirectory/$(incoming().pinHash)).data.requireApproval ? 'pending' : 'active')
+              && incoming().permissions.canAddMilk == false
+              && incoming().permissions.canRecordPayment == false
+              && incoming().permissions.canManageCustomers == false
+              && incoming().permissions.canViewLedgers == true
+              && incoming().permissions.canEditDates == false
+              && incoming().permissions.canOverridePrice == false
+              && incoming().permissions.canViewReports == true
+              && incoming().permissions.canCancelTransactions == false
+            )
+          );
+        allow update: if isValidId(groupId)
+          && isValidId(memberId)
+          && isVerified()
+          && isValidMember(incoming(), groupId, memberId)
+          && incoming().userId == existing().userId
+          && incoming().groupId == existing().groupId
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().updatedAt == request.time
+          && (
+            (
+              isGroupAdmin(groupId)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['minDigits', 'maxDigits', 'status', 'permissions', 'role', 'txCount', 'updatedAt'])
+            ) ||
+            (
+              isOwner(memberId)
+              && isActiveMember(groupId)
+              && incoming().txCount == existing().txCount + 1
+              && incoming().diff(existing()).affectedKeys().hasOnly(['txCount', 'updatedAt'])
+            )
+          );
+        allow delete: if isValidId(groupId) && isValidId(memberId) && isGroupAdmin(groupId) && memberId != request.auth.uid;
+      }
+
+      // 7a-bis. Admin-only PIN metadata
+      match /adminPins/{pinHash} {
+        allow get: if isValidPinHash(pinHash) && isGroupAdmin(groupId);
+        allow list: if isGroupAdmin(groupId) && resource.data.groupId == groupId;
+        allow create: if isValidPinHash(pinHash)
+          && isGroupAdmin(groupId)
+          && isValidAdminPinMeta(incoming(), groupId, pinHash)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidPinHash(pinHash)
+          && isGroupAdmin(groupId)
+          && isValidAdminPinMeta(incoming(), groupId, pinHash)
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['active', 'requireApproval', 'maxUses', 'usedCount', 'expiresAt', 'updatedAt']);
+        allow delete: if isValidPinHash(pinHash) && isGroupAdmin(groupId);
+      }
+
+      // 7b. Customers
+      match /customers/{customerId} {
+        allow get: if isValidId(groupId) && isValidId(customerId) && isActiveMember(groupId);
+        allow list: if isValidId(groupId) && isActiveMember(groupId) && resource.data.groupId == groupId;
+        allow create: if isValidId(groupId)
+          && isValidId(customerId)
+          && isVerified()
+          && isValidCustomer(incoming(), groupId, customerId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasGroupPermission(groupId, 'canManageCustomers');
+        allow update: if isValidId(groupId)
+          && isValidId(customerId)
+          && isVerified()
+          && isValidCustomer(incoming(), groupId, customerId)
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && hasGroupPermission(groupId, 'canManageCustomers')
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'address', 'notes', 'status', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      // 7c. Transaction ID Registry (Write-once, never reused or deleted)
+      match /transactionIdRegistry/{txId} {
+        allow get: if isValidId(groupId) && isValidTxId(txId) && isActiveMember(groupId);
+        allow list: if isValidId(groupId) && isActiveMember(groupId) && resource.data.groupId == groupId;
+        allow create: if isValidId(groupId)
+          && isValidTxId(txId)
+          && isVerified()
+          && !exists(/databases/$(database)/documents/groups/$(groupId)/transactionIdRegistry/$(txId))
+          && isValidRegistry(incoming(), groupId, txId)
+          && isActiveMember(groupId)
+          && txId.size() >= memberData(groupId).minDigits
+          && txId.size() <= memberData(groupId).maxDigits
+          && (
+            (incoming().txType == 'milk_sale' && existsAfter(/databases/$(database)/documents/groups/$(groupId)/milkTransactions/$(incoming().docId))) ||
+            (incoming().txType == 'payment' && existsAfter(/databases/$(database)/documents/groups/$(groupId)/paymentTransactions/$(incoming().docId))) ||
+            (incoming().txType == 'adjustment' && existsAfter(/databases/$(database)/documents/groups/$(groupId)/adjustmentTransactions/$(incoming().docId)))
+          );
+        allow update, delete: if false;
+      }
+
+      // 7d. Milk Sales Transactions
+      match /milkTransactions/{txDocId} {
+        allow get: if isValidId(groupId) && isValidId(txDocId) && isActiveMember(groupId);
+        allow list: if isValidId(groupId) && isActiveMember(groupId) && resource.data.groupId == groupId;
+        allow create: if isValidId(groupId)
+          && isValidId(txDocId)
+          && isVerified()
+          && isValidMilkTx(incoming(), groupId, txDocId)
+          && incoming().creatorId == request.auth.uid
+          && incoming().status == 'valid'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasGroupPermission(groupId, 'canAddMilk')
+          && (
+            (groupData(groupId).allowMemberPriceOverride && hasGroupPermission(groupId, 'canOverridePrice')) ||
+            isGroupAdmin(groupId) ||
+            incoming().unitPrice == groupData(groupId).milkPrice
+          )
+          && exists(/databases/$(database)/documents/groups/$(groupId)/customers/$(incoming().customerId))
+          && existsAfter(/databases/$(database)/documents/groups/$(groupId)/transactionIdRegistry/$(incoming().transactionId));
+        allow update: if isValidId(groupId)
+          && isValidId(txDocId)
+          && isVerified()
+          && isValidMilkTx(incoming(), groupId, txDocId)
+          && existing().status == 'valid'
+          && incoming().id == existing().id
+          && incoming().transactionId == existing().transactionId
+          && incoming().groupId == existing().groupId
+          && incoming().creatorId == existing().creatorId
+          && incoming().customerId == existing().customerId
+          && incoming().quantity == existing().quantity
+          && incoming().unitPrice == existing().unitPrice
+          && incoming().amount == existing().amount
+          && incoming().localCreatedAt == existing().localCreatedAt
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (hasGroupPermission(groupId, 'canEditDates') && incoming().diff(existing()).affectedKeys().hasOnly(['transactionDate', 'notes', 'updatedAt'])) ||
+            (hasGroupPermission(groupId, 'canCancelTransactions') && incoming().status == 'cancelled' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes', 'updatedAt']))
+          );
+        allow delete: if false;
+      }
+
+      // 7e. Payment Transactions
+      match /paymentTransactions/{txDocId} {
+        allow get: if isValidId(groupId) && isValidId(txDocId) && isActiveMember(groupId);
+        allow list: if isValidId(groupId) && isActiveMember(groupId) && resource.data.groupId == groupId;
+        allow create: if isValidId(groupId)
+          && isValidId(txDocId)
+          && isVerified()
+          && isValidPaymentTx(incoming(), groupId, txDocId)
+          && incoming().creatorId == request.auth.uid
+          && incoming().status == 'valid'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasGroupPermission(groupId, 'canRecordPayment')
+          && exists(/databases/$(database)/documents/groups/$(groupId)/customers/$(incoming().customerId))
+          && existsAfter(/databases/$(database)/documents/groups/$(groupId)/transactionIdRegistry/$(incoming().transactionId));
+        allow update: if isValidId(groupId)
+          && isValidId(txDocId)
+          && isVerified()
+          && isValidPaymentTx(incoming(), groupId, txDocId)
+          && existing().status == 'valid'
+          && incoming().id == existing().id
+          && incoming().transactionId == existing().transactionId
+          && incoming().groupId == existing().groupId
+          && incoming().creatorId == existing().creatorId
+          && incoming().customerId == existing().customerId
+          && incoming().amount == existing().amount
+          && incoming().localCreatedAt == existing().localCreatedAt
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (hasGroupPermission(groupId, 'canEditDates') && incoming().diff(existing()).affectedKeys().hasOnly(['transactionDate', 'notes', 'updatedAt'])) ||
+            (hasGroupPermission(groupId, 'canCancelTransactions') && incoming().status == 'cancelled' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes', 'updatedAt']))
+          );
+        allow delete: if false;
+      }
+
+      // 7f. Adjustment Transactions
+      match /adjustmentTransactions/{txDocId} {
+        allow get: if isValidId(groupId) && isValidId(txDocId) && isActiveMember(groupId);
+        allow list: if isValidId(groupId) && isActiveMember(groupId) && resource.data.groupId == groupId;
+        allow create: if isValidId(groupId)
+          && isValidId(txDocId)
+          && isVerified()
+          && isValidAdjustmentTx(incoming(), groupId, txDocId)
+          && incoming().creatorId == request.auth.uid
+          && incoming().status == 'valid'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isGroupAdmin(groupId)
+          && exists(/databases/$(database)/documents/groups/$(groupId)/customers/$(incoming().customerId))
+          && existsAfter(/databases/$(database)/documents/groups/$(groupId)/transactionIdRegistry/$(incoming().transactionId));
+        allow update: if isValidId(groupId)
+          && isValidId(txDocId)
+          && isVerified()
+          && isValidAdjustmentTx(incoming(), groupId, txDocId)
+          && existing().status == 'valid'
+          && isGroupAdmin(groupId)
+          && incoming().id == existing().id
+          && incoming().transactionId == existing().transactionId
+          && incoming().groupId == existing().groupId
+          && incoming().creatorId == existing().creatorId
+          && incoming().customerId == existing().customerId
+          && incoming().amount == existing().amount
+          && incoming().localCreatedAt == existing().localCreatedAt
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['transactionDate', 'notes', 'updatedAt']) ||
+            (incoming().status == 'cancelled' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes', 'updatedAt']))
+          );
+        allow delete: if false;
+      }
+
+      // 7g. Price History
+      match /priceHistory/{entryId} {
+        allow get: if isValidId(groupId) && isValidId(entryId) && isActiveMember(groupId);
+        allow list: if isValidId(groupId) && isActiveMember(groupId) && resource.data.groupId == groupId;
+        allow create: if isValidId(groupId)
+          && isValidId(entryId)
+          && isVerified()
+          && isValidPriceHistory(incoming(), groupId, entryId)
+          && isGroupAdmin(groupId);
+        allow update, delete: if false;
+      }
+
+      // 7h. Holiday Calendar
+      match /holidayCalendar/{holidayId} {
+        allow get: if isValidId(groupId) && isValidId(holidayId) && isActiveMember(groupId);
+        allow list: if isValidId(groupId) && isActiveMember(groupId) && resource.data.groupId == groupId;
+        allow create: if isValidId(groupId)
+          && isValidId(holidayId)
+          && isVerified()
+          && isValidHoliday(incoming(), groupId, holidayId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isGroupAdmin(groupId);
+        allow update: if isValidId(groupId)
+          && isValidId(holidayId)
+          && isVerified()
+          && isValidHoliday(incoming(), groupId, holidayId)
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isGroupAdmin(groupId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['date', 'title', 'category', 'notes', 'updatedAt']);
+        allow delete: if isValidId(groupId) && isValidId(holidayId) && isGroupAdmin(groupId);
+      }
+
+      // 7i. Audit Logs
+      match /auditLogs/{logId} {
+        allow get: if isValidId(groupId) && isValidId(logId) && isActiveMember(groupId);
+        allow list: if isValidId(groupId) && isActiveMember(groupId) && resource.data.groupId == groupId;
+        allow create: if isValidId(groupId)
+          && isValidId(logId)
+          && isVerified()
+          && isValidAuditLog(incoming(), groupId, logId)
+          && isActiveMember(groupId);
+        allow update, delete: if false;
+      }
+
+      // 7j. Idempotency Records
+      match /idempotencyRecords/{key} {
+        allow get: if isValidId(groupId) && isValidId(key) && isActiveMember(groupId);
+        allow list: if false;
+        allow create: if isValidId(groupId)
+          && isValidId(key)
+          && isVerified()
+          && !exists(/databases/$(database)/documents/groups/$(groupId)/idempotencyRecords/$(key))
+          && isValidIdempotency(incoming(), groupId, key)
+          && isActiveMember(groupId);
+        allow update, delete: if false;
+      }
+    }
+  }
+}

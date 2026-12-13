@@ -1,0 +1,362 @@
+{
+  "entities": {
+    "UserPublic": {
+      "title": "UserPublic",
+      "description": "Public-safe user profile visible across group members",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "createdAt", "updatedAt"]
+    },
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Isolated PII record accessible only by the profile owner",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 150 },
+        "phoneNumber": { "type": "string", "maxLength": 30 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "UserGroupMembership": {
+      "title": "UserGroupMembership",
+      "description": "User-scoped index pointer for groups the user belongs to",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "groupName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "role": { "type": "string", "enum": ["admin", "member"] },
+        "status": { "type": "string", "enum": ["active", "pending", "removed"] },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "groupName", "role", "status", "joinedAt"]
+    },
+    "Group": {
+      "title": "Group",
+      "description": "Independent dairy accounting group with isolated ledgers and price settings",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 400 },
+        "milkPrice": { "type": "number" },
+        "defaultUnit": { "type": "string", "enum": ["Liter", "Kilogram"] },
+        "requireJoinApproval": { "type": "boolean" },
+        "allowMemberPriceOverride": { "type": "boolean" },
+        "adminId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "milkPrice", "defaultUnit", "requireJoinApproval", "allowMemberPriceOverride", "adminId", "memberCount", "createdAt", "updatedAt"]
+    },
+    "GroupMember": {
+      "title": "GroupMember",
+      "description": "Member role, join order, Transaction ID digit bounds, and granular permissions",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "role": { "type": "string", "enum": ["admin", "member"] },
+        "memberOrder": { "type": "integer" },
+        "minDigits": { "type": "integer" },
+        "maxDigits": { "type": "integer" },
+        "txCount": { "type": "integer" },
+        "status": { "type": "string", "enum": ["active", "pending", "removed"] },
+        "pinHash": { "type": "string", "maxLength": 128 },
+        "permissions": { "type": "object" },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "groupId", "displayName", "role", "memberOrder", "minDigits", "maxDigits", "txCount", "status", "permissions", "joinedAt", "updatedAt"]
+    },
+    "PinDirectoryEntry": {
+      "title": "PinDirectoryEntry",
+      "description": "SHA-256 keyed group joining PIN record with expiration and usage limits",
+      "type": "object",
+      "properties": {
+        "pinHash": { "type": "string", "minLength": 32, "maxLength": 128, "pattern": "^[a-f0-9]+$" },
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "groupName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "active": { "type": "boolean" },
+        "requireApproval": { "type": "boolean" },
+        "maxUses": { "type": "integer" },
+        "usedCount": { "type": "integer" },
+        "nextMemberOrder": { "type": "integer" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["pinHash", "groupId", "groupName", "active", "requireApproval", "maxUses", "usedCount", "nextMemberOrder", "expiresAt", "createdBy", "createdAt", "updatedAt"]
+    },
+    "AdminPinMeta": {
+      "title": "AdminPinMeta",
+      "description": "Admin-only PIN management record stored inside the group",
+      "type": "object",
+      "properties": {
+        "pinHash": { "type": "string", "minLength": 32, "maxLength": 128, "pattern": "^[a-f0-9]+$" },
+        "pinCode": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "active": { "type": "boolean" },
+        "requireApproval": { "type": "boolean" },
+        "maxUses": { "type": "integer" },
+        "usedCount": { "type": "integer" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["pinHash", "pinCode", "groupId", "active", "requireApproval", "maxUses", "usedCount", "expiresAt", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Group-scoped dairy customer supporting Bengali and English names",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "address": { "type": "string", "maxLength": 240 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "groupId", "name", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "MilkTransaction": {
+      "title": "MilkTransaction",
+      "description": "Milk sale ledger entry with preserved unit price, Asia/Dhaka date, and unique random Transaction ID",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "transactionId": { "type": "string", "minLength": 4, "maxLength": 12, "pattern": "^[1-9][0-9]{3,11}$" },
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "creatorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "creatorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "txType": { "type": "string", "enum": ["milk_sale"] },
+        "quantity": { "type": "number" },
+        "unit": { "type": "string", "enum": ["Liter", "Kilogram"] },
+        "unitPrice": { "type": "number" },
+        "amount": { "type": "number" },
+        "transactionDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "status": { "type": "string", "enum": ["valid", "cancelled"] },
+        "idempotencyKey": { "type": "string", "minLength": 8, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "localCreatedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "transactionId", "groupId", "creatorId", "creatorName", "customerId", "customerName", "txType", "quantity", "unit", "unitPrice", "amount", "transactionDate", "status", "idempotencyKey", "localCreatedAt", "createdAt", "updatedAt"]
+    },
+    "PaymentTransaction": {
+      "title": "PaymentTransaction",
+      "description": "Customer payment entry with payment method and unique random Transaction ID",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "transactionId": { "type": "string", "minLength": 4, "maxLength": 12, "pattern": "^[1-9][0-9]{3,11}$" },
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "creatorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "creatorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "txType": { "type": "string", "enum": ["payment"] },
+        "paymentMethod": { "type": "string", "enum": ["Cash", "Bank", "Mobile Banking", "Other"] },
+        "amount": { "type": "number" },
+        "transactionDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "status": { "type": "string", "enum": ["valid", "cancelled"] },
+        "idempotencyKey": { "type": "string", "minLength": 8, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "localCreatedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "transactionId", "groupId", "creatorId", "creatorName", "customerId", "customerName", "txType", "paymentMethod", "amount", "transactionDate", "status", "idempotencyKey", "localCreatedAt", "createdAt", "updatedAt"]
+    },
+    "AdjustmentTransaction": {
+      "title": "AdjustmentTransaction",
+      "description": "Authorized ledger adjustment record with unique random Transaction ID",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "transactionId": { "type": "string", "minLength": 4, "maxLength": 12, "pattern": "^[1-9][0-9]{3,11}$" },
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "creatorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "creatorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "txType": { "type": "string", "enum": ["adjustment"] },
+        "direction": { "type": "string", "enum": ["debit", "credit"] },
+        "amount": { "type": "number" },
+        "transactionDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "status": { "type": "string", "enum": ["valid", "cancelled"] },
+        "idempotencyKey": { "type": "string", "minLength": 8, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "localCreatedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "transactionId", "groupId", "creatorId", "creatorName", "customerId", "customerName", "txType", "direction", "amount", "transactionDate", "status", "idempotencyKey", "localCreatedAt", "createdAt", "updatedAt"]
+    },
+    "TransactionIdRegistry": {
+      "title": "TransactionIdRegistry",
+      "description": "Immutable uniqueness registry preventing collision or reuse of random Transaction IDs",
+      "type": "object",
+      "properties": {
+        "transactionId": { "type": "string", "minLength": 4, "maxLength": 12, "pattern": "^[1-9][0-9]{3,11}$" },
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "docId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "txType": { "type": "string", "enum": ["milk_sale", "payment", "adjustment"] },
+        "creatorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "digitLength": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["transactionId", "groupId", "docId", "txType", "creatorId", "digitLength", "createdAt"]
+    },
+    "PriceHistoryEntry": {
+      "title": "PriceHistoryEntry",
+      "description": "Immutable record of group milk price changes",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "oldPrice": { "type": "number" },
+        "newPrice": { "type": "number" },
+        "unit": { "type": "string", "enum": ["Liter", "Kilogram"] },
+        "note": { "type": "string", "maxLength": 240 },
+        "changedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "changedByName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "groupId", "oldPrice", "newPrice", "unit", "changedBy", "changedByName", "createdAt"]
+    },
+    "HolidayEntry": {
+      "title": "HolidayEntry",
+      "description": "Configurable Bangladesh official/special holiday entry",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["government", "custom"] },
+        "notes": { "type": "string", "maxLength": 240 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "groupId", "date", "title", "category", "createdBy", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Append-only audit trail for sensitive mutations and date edits",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "targetType": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "groupId", "actorId", "actorName", "action", "targetType", "targetId", "summary", "createdAt"]
+    },
+    "IdempotencyRecord": {
+      "title": "IdempotencyRecord",
+      "description": "Deduplication sentinel preventing duplicate financial writes on offline retry",
+      "type": "object",
+      "properties": {
+        "key": { "type": "string", "minLength": 8, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "docId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "transactionId": { "type": "string", "minLength": 4, "maxLength": 12, "pattern": "^[1-9][0-9]{3,11}$" },
+        "creatorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["key", "groupId", "docId", "transactionId", "creatorId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPublic" },
+      "description": "Public-safe user profile documents"
+    },
+    "/users/{userId}/private/info": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "Owner-only PII document containing email and phone number"
+    },
+    "/userGroups/{userId}/memberships/{groupId}": {
+      "schema": { "$ref": "#/entities/UserGroupMembership" },
+      "description": "User's own group membership directory"
+    },
+    "/pinDirectory/{pinHash}": {
+      "schema": { "$ref": "#/entities/PinDirectoryEntry" },
+      "description": "SHA-256 keyed group joining PIN directory (get-only for authenticated users, list forbidden)"
+    },
+    "/groups/{groupId}": {
+      "schema": { "$ref": "#/entities/Group" },
+      "description": "Top-level isolated dairy accounting group document"
+    },
+    "/groups/{groupId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/GroupMember" },
+      "description": "Group member roles, order, Transaction ID digit bounds, and permissions"
+    },
+    "/groups/{groupId}/adminPins/{pinHash}": {
+      "schema": { "$ref": "#/entities/AdminPinMeta" },
+      "description": "Admin-only PIN metadata records"
+    },
+    "/groups/{groupId}/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Group-scoped customers"
+    },
+    "/groups/{groupId}/milkTransactions/{txDocId}": {
+      "schema": { "$ref": "#/entities/MilkTransaction" },
+      "description": "Group-scoped milk sale entries"
+    },
+    "/groups/{groupId}/paymentTransactions/{txDocId}": {
+      "schema": { "$ref": "#/entities/PaymentTransaction" },
+      "description": "Group-scoped payment entries"
+    },
+    "/groups/{groupId}/adjustmentTransactions/{txDocId}": {
+      "schema": { "$ref": "#/entities/AdjustmentTransaction" },
+      "description": "Group-scoped ledger adjustments"
+    },
+    "/groups/{groupId}/transactionIdRegistry/{txId}": {
+      "schema": { "$ref": "#/entities/TransactionIdRegistry" },
+      "description": "Immutable random Transaction ID uniqueness registry"
+    },
+    "/groups/{groupId}/priceHistory/{entryId}": {
+      "schema": { "$ref": "#/entities/PriceHistoryEntry" },
+      "description": "Immutable milk price change log"
+    },
+    "/groups/{groupId}/holidayCalendar/{holidayId}": {
+      "schema": { "$ref": "#/entities/HolidayEntry" },
+      "description": "Group-configurable Bangladesh holiday calendar"
+    },
+    "/groups/{groupId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only group audit logs"
+    },
+    "/groups/{groupId}/idempotencyRecords/{key}": {
+      "schema": { "$ref": "#/entities/IdempotencyRecord" },
+      "description": "Offline retry deduplication records"
+    }
+  }
+}
