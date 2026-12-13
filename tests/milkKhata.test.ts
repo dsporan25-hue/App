@@ -512,6 +512,19 @@ describe('Milk Khata Core Business Logic & Domain Rules', () => {
       expect(workflow).toContain('milk-khata-release-apk');
       expect(workflow).toContain('milk-khata-release-aab');
       expect(workflow).toContain('secrets.KEYSTORE_BASE64');
+      expect(workflow).toContain('HAS_FIREBASE_APPLET_CONFIG');
+      expect(workflow).toContain('HAS_GOOGLE_SERVICES_JSON');
+      expect(workflow).toContain('HAS_KEYSTORE_BASE64');
+      // GitHub Actions forbids referencing `secrets.*` directly inside `if:` expressions
+      const ifLines = workflow
+        .split('\n')
+        .filter((line) => /^\s*if:\s*/.test(line));
+      expect(ifLines.length).toBeGreaterThan(0);
+      for (const line of ifLines) {
+        expect(line).not.toMatch(/\bsecrets\./);
+      }
+      // Must never use tab indentation in YAML
+      expect(workflow).not.toMatch(/^\t+/m);
       // Must never contain hardcoded API keys or raw private key material
       expect(workflow).not.toMatch(/AIza[0-9A-Za-z\-_]{35}/);
       expect(workflow).not.toContain('BEGIN PRIVATE KEY');

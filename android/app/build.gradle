@@ -19,11 +19,14 @@ android {
     signingConfigs {
         release {
             def keystorePath = System.getenv("MILK_KHATA_KEYSTORE_FILE") ?: project.findProperty("MILK_KHATA_KEYSTORE_FILE")
-            if (keystorePath && file(keystorePath).exists()) {
+            def keystorePass = System.getenv("MILK_KHATA_KEYSTORE_PASSWORD") ?: project.findProperty("MILK_KHATA_KEYSTORE_PASSWORD")
+            def keystoreAlias = System.getenv("MILK_KHATA_KEY_ALIAS") ?: project.findProperty("MILK_KHATA_KEY_ALIAS")
+            def keystoreKeyPass = System.getenv("MILK_KHATA_KEY_PASSWORD") ?: project.findProperty("MILK_KHATA_KEY_PASSWORD")
+            if (keystorePath && file(keystorePath).exists() && keystorePass && keystoreAlias && keystoreKeyPass) {
                 storeFile file(keystorePath)
-                storePassword System.getenv("MILK_KHATA_KEYSTORE_PASSWORD") ?: project.findProperty("MILK_KHATA_KEYSTORE_PASSWORD")
-                keyAlias System.getenv("MILK_KHATA_KEY_ALIAS") ?: project.findProperty("MILK_KHATA_KEY_ALIAS")
-                keyPassword System.getenv("MILK_KHATA_KEY_PASSWORD") ?: project.findProperty("MILK_KHATA_KEY_PASSWORD")
+                storePassword keystorePass
+                keyAlias keystoreAlias
+                keyPassword keystoreKeyPass
             }
         }
     }
@@ -32,7 +35,10 @@ android {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
             def keystorePath = System.getenv("MILK_KHATA_KEYSTORE_FILE") ?: project.findProperty("MILK_KHATA_KEYSTORE_FILE")
-            if (keystorePath && file(keystorePath).exists()) {
+            def keystorePass = System.getenv("MILK_KHATA_KEYSTORE_PASSWORD") ?: project.findProperty("MILK_KHATA_KEYSTORE_PASSWORD")
+            def keystoreAlias = System.getenv("MILK_KHATA_KEY_ALIAS") ?: project.findProperty("MILK_KHATA_KEY_ALIAS")
+            def keystoreKeyPass = System.getenv("MILK_KHATA_KEY_PASSWORD") ?: project.findProperty("MILK_KHATA_KEY_PASSWORD")
+            if (keystorePath && file(keystorePath).exists() && keystorePass && keystoreAlias && keystoreKeyPass) {
                 signingConfig signingConfigs.release
             }
         }

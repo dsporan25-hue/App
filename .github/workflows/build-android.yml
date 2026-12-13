@@ -25,10 +25,43 @@ jobs:
   build-android:
     name: Test, Build Web & Compile Android APK/AAB
     runs-on: ubuntu-latest
+    env:
+      HAS_FIREBASE_APPLET_CONFIG: ${{ secrets.FIREBASE_APPLET_CONFIG_JSON != '' }}
+      HAS_GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 != '' }}
+      HAS_KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 != '' }}
+      HAS_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD != '' }}
+      HAS_KEY_ALIAS: ${{ secrets.KEY_ALIAS != '' }}
+      HAS_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD != '' }}
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+
+      - name: Report Optional Firebase & Signing Configuration
+        run: |
+          if [ "$HAS_FIREBASE_APPLET_CONFIG" = "true" ]; then
+            echo "FIREBASE_APPLET_CONFIG_JSON: configured (will override firebase-applet-config.json)"
+          else
+            echo "FIREBASE_APPLET_CONFIG_JSON: not set (using repository firebase-applet-config.json)"
+          fi
+
+          if [ "$HAS_GOOGLE_SERVICES_JSON" = "true" ]; then
+            echo "GOOGLE_SERVICES_JSON_BASE64: configured (will decode android/app/google-services.json)"
+          else
+            echo "GOOGLE_SERVICES_JSON_BASE64: not set (skipping google-services.json injection)"
+          fi
+
+          missing_signing=""
+          [ "$HAS_KEYSTORE_BASE64" != "true" ] && missing_signing="$missing_signing KEYSTORE_BASE64"
+          [ "$HAS_KEYSTORE_PASSWORD" != "true" ] && missing_signing="$missing_signing KEYSTORE_PASSWORD"
+          [ "$HAS_KEY_ALIAS" != "true" ] && missing_signing="$missing_signing KEY_ALIAS"
+          [ "$HAS_KEY_PASSWORD" != "true" ] && missing_signing="$missing_signing KEY_PASSWORD"
+
+          if [ -z "$missing_signing" ]; then
+            echo "Android release signing: configured (Release APK and AAB will be signed)"
+          else
+            echo "::warning::Missing Android release signing secret(s):$missing_signing. Skipping release keystore setup; Debug APK will build normally and Release APK/AAB will be unsigned."
+          fi
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
@@ -46,10 +79,17 @@ jobs:
           npm test
 
       - name: Inject Optional Firebase Config Override
-        if: ${{ secrets.FIREBASE_APPLET_CONFIG_JSON != '' }}
+        if: env.HAS_FIREBASE_APPLET_CONFIG == 'true'
         env:
           FIREBASE_APPLET_CONFIG_JSON: ${{ secrets.FIREBASE_APPLET_CONFIG_JSON }}
-        run: printf '%s' "$FIREBASE_APPLET_CONFIG_JSON" > firebase-applet-config.json
+        run: |
+          node -e "
+            const fs = require('fs');
+            const raw = process.env.FIREBASE_APPLET_CONFIG_JSON || '';
+            const parsed = JSON.parse(raw);
+            fs.writeFileSync('firebase-applet-config.json', JSON.stringify(parsed, null, 2) + '\n');
+          "
+          echo "Injected firebase-applet-config.json from FIREBASE_APPLET_CONFIG_JSON secret."
 
       - name: Build Production Web Bundle
         run: npm run build
@@ -69,22 +109,27 @@ jobs:
 
       - name: Install Android SDK Platform & Build Tools (API 36)
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
+          { yes || true; } | sdkmanager --licenses > /dev/null
           sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
 
       - name: Decode Optional google-services.json
-        if: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 != '' }}
+        if: env.HAS_GOOGLE_SERVICES_JSON == 'true'
         env:
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
-        run: echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > android/app/google-services.json
+        run: |
+          printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '[:space:]' | base64 --decode > android/app/google-services.json
+          node -e "JSON.parse(require('fs').readFileSync('android/app/google-services.json', 'utf8'));"
+          echo "Decoded valid android/app/google-services.json."
 
-      - name: Prepare Release Signing Keystore (When Configured)
-        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
+      - name: Prepare Release Signing Keystore
+        if: env.HAS_KEYSTORE_BASE64 == 'true' && env.HAS_KEYSTORE_PASSWORD == 'true' && env.HAS_KEY_ALIAS == 'true' && env.HAS_KEY_PASSWORD == 'true'
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
-          echo "$KEYSTORE_BASE64" | base64 --decode > "${{ github.workspace }}/android/release-keystore.jks"
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "${{ github.workspace }}/android/release-keystore.jks"
+          test -s "${{ github.workspace }}/android/release-keystore.jks"
           echo "MILK_KHATA_KEYSTORE_FILE=${{ github.workspace }}/android/release-keystore.jks" >> "$GITHUB_ENV"
+          echo "Prepared temporary release keystore for Gradle signing."
 
       - name: Ensure Gradle Wrapper Executable
         run: chmod +x android/gradlew
@@ -118,6 +163,7 @@ jobs:
         with:
           name: milk-khata-debug-apk
           path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
           retention-days: 30
 
       - name: Upload Release APK Artifact
@@ -125,6 +171,7 @@ jobs:
         with:
           name: milk-khata-release-apk
           path: android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
           retention-days: 30
 
       - name: Upload Release AAB Artifact
@@ -132,6 +179,7 @@ jobs:
         with:
           name: milk-khata-release-aab
           path: android/app/build/outputs/bundle/release/*.aab
+          if-no-files-found: error
           retention-days: 30
 
       - name: Publish GitHub Release
